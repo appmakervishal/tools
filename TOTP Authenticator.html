@@ -1,0 +1,315 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Offline Authenticator</title>
+<style>
+  :root {
+    --bg: #f4f5f7; --card: #ffffff; --text: #1d2330; --muted: #6b7280;
+    --accent: #2563eb; --accent-soft: #dbe6ff; --danger: #dc2626; --border: #e3e6eb;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0f1218; --card: #181c25; --text: #e8eaf0; --muted: #9aa3b2;
+      --accent: #6d9bff; --accent-soft: #1f2b47; --danger: #f87171; --border: #2a303c;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  .wrap { max-width: 560px; margin: 0 auto; padding: 20px 16px 60px; }
+  h1 { font-size: 1.4rem; margin: 4px 0 2px; }
+  .sub { color: var(--muted); font-size: .9rem; margin-bottom: 18px; }
+  .card {
+    background: var(--card); border: 1px solid var(--border);
+    border-radius: 14px; padding: 16px; margin-bottom: 14px;
+  }
+  label { display: block; font-size: .82rem; color: var(--muted); margin: 10px 0 4px; }
+  input, select {
+    width: 100%; padding: 10px 12px; font-size: 1rem; border-radius: 10px;
+    border: 1px solid var(--border); background: var(--bg); color: var(--text);
+  }
+  .row { display: flex; gap: 10px; }
+  .row > div { flex: 1; }
+  button {
+    border: 0; border-radius: 10px; padding: 10px 14px; font-size: .95rem;
+    cursor: pointer; background: var(--accent); color: #fff; font-weight: 600;
+  }
+  button.ghost { background: var(--accent-soft); color: var(--accent); }
+  button.danger { background: transparent; color: var(--danger); padding: 6px 8px; font-weight: 500; }
+  .actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 14px; }
+  details summary { cursor: pointer; color: var(--muted); font-size: .9rem; margin-top: 10px; }
+  .err { color: var(--danger); font-size: .88rem; margin-top: 8px; min-height: 1em; }
+  .acct { display: flex; align-items: center; gap: 12px; }
+  .acct .info { flex: 1; min-width: 0; }
+  .acct .name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .acct .issuer { color: var(--muted); font-size: .82rem; }
+  .code {
+    font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+    font-size: 1.9rem; letter-spacing: 2px; color: var(--accent);
+    cursor: pointer; user-select: all; margin-top: 4px;
+  }
+  .ring { width: 40px; height: 40px; flex-shrink: 0; }
+  .ring circle { fill: none; stroke-width: 4; }
+  .ring .track { stroke: var(--border); }
+  .ring .prog { stroke: var(--accent); transition: stroke-dashoffset .9s linear; }
+  .ring text { font-size: 13px; fill: var(--muted); text-anchor: middle; dominant-baseline: central; }
+  .toast {
+    position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%);
+    background: var(--text); color: var(--bg); padding: 8px 16px; border-radius: 20px;
+    font-size: .9rem; opacity: 0; transition: opacity .2s; pointer-events: none;
+  }
+  .toast.show { opacity: 1; }
+  .empty { text-align: center; color: var(--muted); padding: 24px 0; }
+  .note { font-size: .8rem; color: var(--muted); line-height: 1.5; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>🔐 Offline Authenticator</h1>
+  <div class="sub">Generates TOTP login codes. Works without internet — nothing leaves this device.</div>
+
+  <div id="list"></div>
+
+  <div class="card">
+    <strong>Add account</strong>
+    <label for="name">Account name</label>
+    <input id="name" placeholder="e.g. Gmail – vishal@example.com">
+    <label for="secret">Secret key (Base32)</label>
+    <input id="secret" placeholder="JBSWY3DPEHPK3PXP" autocomplete="off" spellcheck="false">
+
+    <details>
+      <summary>Advanced (digits, period, algorithm)</summary>
+      <div class="row">
+        <div><label for="digits">Digits</label>
+          <select id="digits"><option>6</option><option>7</option><option>8</option></select></div>
+        <div><label for="period">Period (s)</label>
+          <input id="period" type="number" value="30" min="1"></div>
+        <div><label for="algo">Algorithm</label>
+          <select id="algo"><option>SHA1</option><option>SHA256</option><option>SHA512</option></select></div>
+      </div>
+    </details>
+
+    <details>
+      <summary>Or paste an otpauth:// link</summary>
+      <label for="uri">otpauth URI</label>
+      <input id="uri" placeholder="otpauth://totp/Name?secret=...&issuer=..." spellcheck="false">
+    </details>
+
+    <div class="err" id="err"></div>
+    <div class="actions">
+      <button id="addBtn">Add</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <strong>Backup</strong>
+    <div class="actions">
+      <button class="ghost" id="exportBtn">Export accounts</button>
+      <button class="ghost" id="importBtn">Import accounts</button>
+      <input type="file" id="importFile" accept=".json,application/json" hidden>
+    </div>
+    <p class="note">Accounts are saved in this browser only. Export a backup file and keep it safe —
+      anyone with your secrets can generate your codes. Codes depend on your device clock being correct.</p>
+  </div>
+</div>
+<div class="toast" id="toast"></div>
+
+<script>
+/* ---------- Base32 ---------- */
+function base32Decode(str) {
+  const alpha = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+  const clean = str.toUpperCase().replace(/[\s=-]/g, "");
+  if (!clean.length) throw new Error("Secret is empty");
+  let bits = 0, value = 0; const out = [];
+  for (const ch of clean) {
+    const idx = alpha.indexOf(ch);
+    if (idx < 0) throw new Error("Secret has an invalid character: " + ch);
+    value = (value << 5) | idx; bits += 5;
+    if (bits >= 8) { out.push((value >>> (bits - 8)) & 255); bits -= 8; }
+  }
+  return new Uint8Array(out);
+}
+
+/* ---------- Pure-JS SHA-1 (fallback when Web Crypto is unavailable) ---------- */
+function sha1(bytes) {
+  const ml = bytes.length, withPad = ((ml + 9 + 63) >> 6) << 6;
+  const m = new Uint8Array(withPad); m.set(bytes); m[ml] = 0x80;
+  const bitLen = ml * 8, dv = new DataView(m.buffer);
+  dv.setUint32(withPad - 4, bitLen >>> 0); dv.setUint32(withPad - 8, Math.floor(bitLen / 2 ** 32));
+  let h0 = 0x67452301, h1 = 0xEFCDAB89, h2 = 0x98BADCFE, h3 = 0x10325476, h4 = 0xC3D2E1F0;
+  const w = new Uint32Array(80);
+  for (let off = 0; off < withPad; off += 64) {
+    for (let i = 0; i < 16; i++) w[i] = dv.getUint32(off + i * 4);
+    for (let i = 16; i < 80; i++) { const x = w[i-3] ^ w[i-8] ^ w[i-14] ^ w[i-16]; w[i] = (x << 1) | (x >>> 31); }
+    let a = h0, b = h1, c = h2, d = h3, e = h4;
+    for (let i = 0; i < 80; i++) {
+      let f, k;
+      if (i < 20) { f = (b & c) | (~b & d); k = 0x5A827999; }
+      else if (i < 40) { f = b ^ c ^ d; k = 0x6ED9EBA1; }
+      else if (i < 60) { f = (b & c) | (b & d) | (c & d); k = 0x8F1BBCDC; }
+      else { f = b ^ c ^ d; k = 0xCA62C1D6; }
+      const t = (((a << 5) | (a >>> 27)) + f + e + k + w[i]) >>> 0;
+      e = d; d = c; c = (b << 30) | (b >>> 2); b = a; a = t;
+    }
+    h0 = (h0 + a) >>> 0; h1 = (h1 + b) >>> 0; h2 = (h2 + c) >>> 0; h3 = (h3 + d) >>> 0; h4 = (h4 + e) >>> 0;
+  }
+  const out = new Uint8Array(20), odv = new DataView(out.buffer);
+  [h0, h1, h2, h3, h4].forEach((h, i) => odv.setUint32(i * 4, h));
+  return out;
+}
+function hmacSha1(key, msg) {
+  if (key.length > 64) key = sha1(key);
+  const k = new Uint8Array(64); k.set(key);
+  const ipad = new Uint8Array(64 + msg.length), opad = new Uint8Array(84);
+  for (let i = 0; i < 64; i++) { ipad[i] = k[i] ^ 0x36; opad[i] = k[i] ^ 0x5c; }
+  ipad.set(msg, 64); opad.set(sha1(ipad), 64);
+  return sha1(opad);
+}
+
+/* ---------- HMAC (Web Crypto when possible) ---------- */
+async function hmac(algo, key, msg) {
+  const subtle = window.crypto && window.crypto.subtle;
+  if (subtle) {
+    try {
+      const name = { SHA1: "SHA-1", SHA256: "SHA-256", SHA512: "SHA-512" }[algo];
+      const ck = await subtle.importKey("raw", key, { name: "HMAC", hash: name }, false, ["sign"]);
+      return new Uint8Array(await subtle.sign("HMAC", ck, msg));
+    } catch (e) { /* fall through */ }
+  }
+  if (algo === "SHA1") return hmacSha1(key, msg);
+  throw new Error(algo + " needs a modern browser");
+}
+
+/* ---------- TOTP ---------- */
+async function totp(acct, nowMs) {
+  const counter = Math.floor(nowMs / 1000 / acct.period);
+  const msg = new Uint8Array(8), dv = new DataView(msg.buffer);
+  dv.setUint32(0, Math.floor(counter / 2 ** 32)); dv.setUint32(4, counter >>> 0);
+  const h = await hmac(acct.algo, base32Decode(acct.secret), msg);
+  const o = h[h.length - 1] & 0x0f;
+  const bin = ((h[o] & 0x7f) << 24) | (h[o+1] << 16) | (h[o+2] << 8) | h[o+3];
+  return String(bin % 10 ** acct.digits).padStart(acct.digits, "0");
+}
+
+/* ---------- Storage ---------- */
+const KEY = "offline-totp-accounts";
+let accounts = [];
+function load() { try { accounts = JSON.parse(localStorage.getItem(KEY)) || []; } catch (e) { accounts = []; } }
+function save() { try { localStorage.setItem(KEY, JSON.stringify(accounts)); } catch (e) {} }
+
+/* ---------- otpauth URI ---------- */
+function parseUri(uri) {
+  const m = uri.trim().match(/^otpauth:\/\/totp\/([^?]*)\?(.*)$/i);
+  if (!m) throw new Error("Not a valid otpauth://totp/ link");
+  const label = decodeURIComponent(m[1]);
+  const p = new URLSearchParams(m[2]);
+  return {
+    name: label || "Account",
+    issuer: p.get("issuer") || (label.includes(":") ? label.split(":")[0] : ""),
+    secret: p.get("secret") || "",
+    digits: parseInt(p.get("digits") || "6", 10),
+    period: parseInt(p.get("period") || "30", 10),
+    algo: (p.get("algorithm") || "SHA1").toUpperCase(),
+  };
+}
+
+/* ---------- UI ---------- */
+const $ = id => document.getElementById(id);
+function toast(msg) { const t = $("toast"); t.textContent = msg; t.classList.add("show"); setTimeout(() => t.classList.remove("show"), 1400); }
+function esc(s) { return String(s).replace(/[&<>"']/g, c => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[c])); }
+
+function render() {
+  const list = $("list");
+  if (!accounts.length) { list.innerHTML = '<div class="card empty">No accounts yet. Add one below.</div>'; return; }
+  const C = 2 * Math.PI * 16;
+  list.innerHTML = accounts.map((a, i) => `
+    <div class="card acct">
+      <div class="info">
+        <div class="name">${esc(a.name)}</div>
+        ${a.issuer ? `<div class="issuer">${esc(a.issuer)}</div>` : ""}
+        <div class="code" data-i="${i}" title="Tap to copy">------</div>
+      </div>
+      <svg class="ring" viewBox="0 0 40 40">
+        <circle class="track" cx="20" cy="20" r="16"/>
+        <circle class="prog" id="p${i}" cx="20" cy="20" r="16" stroke-dasharray="${C}"
+          transform="rotate(-90 20 20)"/>
+        <text x="20" y="20" id="t${i}"></text>
+      </svg>
+      <button class="danger" data-del="${i}" title="Delete">✕</button>
+    </div>`).join("");
+  tick();
+}
+
+async function tick() {
+  const now = Date.now(), C = 2 * Math.PI * 16;
+  for (let i = 0; i < accounts.length; i++) {
+    const a = accounts[i], el = document.querySelector(`.code[data-i="${i}"]`);
+    if (!el) continue;
+    const left = a.period - (Math.floor(now / 1000) % a.period);
+    try {
+      const code = await totp(a, now);
+      const half = Math.ceil(code.length / 2);
+      el.textContent = code.slice(0, half) + " " + code.slice(half);
+      el.dataset.code = code;
+    } catch (e) { el.textContent = "Error"; el.title = e.message; }
+    $("t" + i).textContent = left;
+    $("p" + i).style.strokeDashoffset = C * (1 - left / a.period);
+  }
+}
+
+$("list").addEventListener("click", async e => {
+  const code = e.target.closest(".code");
+  if (code && code.dataset.code) {
+    try { await navigator.clipboard.writeText(code.dataset.code); toast("Code copied"); }
+    catch (err) { toast("Select and copy the code manually"); }
+  }
+  const del = e.target.dataset.del;
+  if (del !== undefined && confirm(`Delete "${accounts[del].name}"? You will lose its secret.`)) {
+    accounts.splice(del, 1); save(); render();
+  }
+});
+
+$("addBtn").addEventListener("click", async () => {
+  $("err").textContent = "";
+  try {
+    let acct;
+    if ($("uri").value.trim()) acct = parseUri($("uri").value);
+    else acct = {
+      name: $("name").value.trim() || "Account", issuer: "",
+      secret: $("secret").value, digits: parseInt($("digits").value, 10),
+      period: parseInt($("period").value, 10) || 30, algo: $("algo").value,
+    };
+    acct.secret = acct.secret.toUpperCase().replace(/[\s=-]/g, "");
+    await totp(acct, Date.now()); // validates secret + algorithm
+    accounts.push(acct); save(); render();
+    ["name", "secret", "uri"].forEach(id => $(id).value = "");
+    toast("Account added");
+  } catch (e) { $("err").textContent = e.message; }
+});
+
+$("exportBtn").addEventListener("click", () => {
+  const blob = new Blob([JSON.stringify(accounts, null, 2)], { type: "application/json" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob); a.download = "authenticator-backup.json"; a.click();
+});
+$("importBtn").addEventListener("click", () => $("importFile").click());
+$("importFile").addEventListener("change", async e => {
+  const f = e.target.files[0]; if (!f) return;
+  try {
+    const data = JSON.parse(await f.text());
+    if (!Array.isArray(data)) throw new Error();
+    accounts = accounts.concat(data.filter(a => a && a.secret)); save(); render();
+    toast("Imported " + data.length + " account(s)");
+  } catch (err) { toast("That file isn't a valid backup"); }
+  e.target.value = "";
+});
+
+load(); render();
+setInterval(tick, 1000);
+</script>
+</body>
+</html>
